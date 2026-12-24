@@ -189,10 +189,12 @@ class Weather implements WeatherInterface, WeatherConstants
      */
     public static function makeWeatherInfo($id, CurrentWeather $weather):array
     {
+        $region = self::outer_regions[ $id ] ?? null;
+
         //default values
         $dataset = [
             'id'            =>  $id,
-            'name'          =>  self::outer_regions[ $id ]['geoname_ru'],
+            'name'          =>  is_array($region) ? ($region['geoname_ru'] ?? '') : '',
             'temperature'   =>  0,
             'humidity'      =>  '0 %',  // форматированное, с %
             'pressure_hpa'  =>  0,      // в гектопаскалях, сырое значение
@@ -209,49 +211,73 @@ class Weather implements WeatherInterface, WeatherConstants
         ];
 
         // parse Weather data
-        if ($weather->temperature->now) {
+        if (isset($weather->temperature->now)) {
             $dataset['temperature'] = $weather->temperature->now->getValue();
             $dataset['t'] = round($dataset['temperature'], 0);
         }
 
-        if ($weather->humidity) {
+        if (isset($weather->humidity)) {
             $dataset['humidity'] = $weather->humidity->getFormatted();
         }
 
-        if ($weather->pressure) {
+        if (isset($weather->pressure)) {
             $dataset['pressure_hpa'] = $weather->pressure->getValue();
             $dataset['pressure_mm'] = round($dataset['pressure_hpa'] * 0.75006375541921, 0);
         }
 
-        if ($weather->wind->speed) {
+        if (isset($weather->wind->speed)) {
             $dataset['wind_speed'] = $weather->wind->speed->getValue();
         }
 
-        if ($weather->wind->direction) {
-            $dataset['wind_speed'] = $weather->wind->speed->getValue();
+        if (isset($weather->wind->direction)) {
             $dataset['wind_dir_raw'] = $weather->wind->direction->getValue();
-            $dataset['wind_dir']    = $weather->wind->direction->getUnit();
+            $direction = trim((string)$weather->wind->direction->getUnit());
+            $dataset['wind_dir'] = $direction !== ''
+                ? $direction
+                : self::windDirectionFromDegrees((float)$dataset['wind_dir_raw']);
         }
 
-        if ($weather->clouds) {
+        if (isset($weather->clouds)) {
             $dataset['clouds_value'] = $weather->clouds->getValue();
             $dataset['clouds_text'] = $weather->clouds->getDescription();
         }
 
-        if ($weather->precipitation) {
+        if (isset($weather->precipitation)) {
             $dataset['precipitation'] = $weather->precipitation->getValue();
         }
 
-        if ($weather->weather) {
-            $dataset['weather_icon'] = $weather->weather->icon;
-            $dataset['weather_icon_url'] = $weather->weather->getIconUrl();
+        $weather_icon = '';
+        if (isset($weather->weather) && is_object($weather->weather)) {
+            $weather_icon = (string)($weather->weather->icon ?? '');
+            $dataset['weather_icon'] = $weather_icon;
+            if (method_exists($weather->weather, 'getIconUrl')) {
+                $dataset['weather_icon_url'] = $weather->weather->getIconUrl();
+            }
         }
 
-        $dataset['s'] = array_key_exists($weather->weather->icon, self::icons_conversion)
-            ? self::icons_conversion[ $weather->weather->icon ]
+        $dataset['s'] = array_key_exists($weather_icon, self::icons_conversion)
+            ? self::icons_conversion[ $weather_icon ]
             : '44d';
 
         return $dataset;
+    }
+
+    /**
+     * Переводит направление ветра в градусах в 16-румбовую аббревиатуру.
+     */
+    private static function windDirectionFromDegrees(float $degrees): string
+    {
+        $directions = [
+            'N', 'NNE', 'NE', 'ENE',
+            'E', 'ESE', 'SE', 'SSE',
+            'S', 'SSW', 'SW', 'WSW',
+            'W', 'WNW', 'NW', 'NNW',
+        ];
+
+        $normalized = fmod($degrees + 360.0, 360.0);
+        $index = ((int)round($normalized / 22.5)) % 16;
+
+        return $directions[$index];
     }
 
     /**
