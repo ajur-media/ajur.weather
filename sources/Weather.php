@@ -77,92 +77,107 @@ class Weather implements WeatherInterface, WeatherConstants
      * Загружает данные о погоде из JSON-файла.
      * Структура файла: update_ts:<int>, update_time:<string>, data:<массив по регионам>
      *
+     * При ошибке загрузки или выбора региона возвращает пустой массив.
+     *
      * @param int $district_id
-     * @param null $source_file
+     * @param string|null $source_file
      * @return array
      */
     public static function loadLocalWeather(int $district_id = 0, $source_file = null): array
     {
-        $current_weather = [];
-
         try {
-            if (is_null($source_file)) {
-                self::logger()->error("Weather file not defined");
-                throw new RuntimeException("Weather file not defined", self::ERROR_SOURCE_FILE_NOT_DEFINED);
-            }
+            $current_weather = self::readLocalWeatherFile($source_file);
 
-            if (!is_readable($source_file)) {
-                self::logger()->error("Weather file `{$source_file}` not found");
-                throw new RuntimeException("Weather file `{$source_file}` not found", self::ERROR_SOURCE_FILE_NOT_READABLE);
-            }
-
-            $file_content = file_get_contents($source_file);
-            if ($file_content === false) {
-                self::logger()->error("Error reading weather file `{$source_file}`");
-                throw new RuntimeException("Error reading weather file `{$source_file}`", self::ERROR_SOURCE_FILE_READING_ERROR);
-            }
-
-            $file_content_json = json_decode($file_content, true);
-
-            if (!is_array($file_content_json)) {
-                self::logger()->error("Weather data can't be parsed", [ $file_content_json ]);
-                throw new RuntimeException("Weather data can't be parsed", self::ERROR_SOURCE_FILE_PARSING_ERROR);
-            }
-
-            if (!array_key_exists('data', $file_content_json)) {
-                self::logger()->error("Weather file does not contain DATA section");
-                throw new RuntimeException("Weather file does not contain DATA section", self::ERROR_SOURCE_FILE_HAVE_NO_DATA);
-            }
-
-            $current_weather = $file_content_json['data'];
-
-            // Район - 0 (все) ?
-            if ($district_id === 0) {
-                shuffle($current_weather);
-                return $current_weather; // возвращаем перемешанный массив с погодой
-            }
-
-            // Район не равен нулю, нужно построить массив с погодой для указанного района и ближайших:
-
-            // Проверим, есть ли такой идентификатор района вообще в массиве кодов районов.
-            // Если нет - кидаем исключение (записываем ошибку), но возвращаем массив со случайной погодой
-            if (!array_key_exists($district_id, self::map_intid_to_owmid[ self::REGION_LO ])) {
-                self::logger()->error("Given district id ({$district_id}) does not exist in MAP_INTID_TO_OWMID set", [ self::map_intid_to_owmid ]);
-                throw new RuntimeException("Given district id ({$district_id}) does not exist in MAP_INTID_TO_OWMID set", self::ERROR_NO_SUCH_DISTRICT_ID);
-            }
-
-            /**
-             * array_search_callback() аналогичен array_search() , только помогает искать по неодномерному массиву.
-             */
-            $local_weather = [];
-
-            // первый элемент - погода текущего региона
-            $district_owmid = self::map_intid_to_owmid[ self::REGION_LO ][ $district_id ];
-
-            $local_weather[] = self::array_search_callback($current_weather, function ($item) use ($district_owmid) {
-                return ($item['id'] == $district_owmid);
-            });
-
-            // ближайшие регионы
-            foreach (self::lo_adjacency_lists[ $district_id ] as $adjacency_district_id ) {
-                $adjacency_district_owmid = self::map_intid_to_owmid[ self::REGION_LO ][ $adjacency_district_id ];
-
-                $local_weather[] = self::array_search_callback($current_weather, function ($item) use ($adjacency_district_owmid){
-                    return ($item['id'] == $adjacency_district_owmid);
-                });
-            }
-
-            return $local_weather;
-
+            return self::selectLocalWeather($current_weather, $district_id);
         } catch (RuntimeException $e) {
             self::logger()->error('[ERROR] Load Weather ',
                 [
                     array_search($e->getCode(), (new ReflectionClass(self::class))->getConstants(), true),
                     $e->getMessage()
                 ]);
+
+            return [];
+        }
+    }
+
+    /**
+     * Читает и валидирует JSON-файл с погодой.
+     *
+     * @param string|null $source_file
+     * @return array
+     * @throws RuntimeException
+     */
+    private static function readLocalWeatherFile($source_file): array
+    {
+        if (is_null($source_file)) {
+            throw new RuntimeException("Weather file not defined", self::ERROR_SOURCE_FILE_NOT_DEFINED);
         }
 
-        return $current_weather;
+        if (!is_string($source_file) || !is_readable($source_file)) {
+            $source_name = is_scalar($source_file) ? (string)$source_file : gettype($source_file);
+            throw new RuntimeException("Weather file `{$source_name}` not found", self::ERROR_SOURCE_FILE_NOT_READABLE);
+        }
+
+        $file_content = file_get_contents($source_file);
+        if ($file_content === false) {
+            throw new RuntimeException("Error reading weather file `{$source_file}`", self::ERROR_SOURCE_FILE_READING_ERROR);
+        }
+
+        $file_content_json = json_decode($file_content, true);
+
+        if (!is_array($file_content_json)) {
+            throw new RuntimeException("Weather data can't be parsed", self::ERROR_SOURCE_FILE_PARSING_ERROR);
+        }
+
+        if (!array_key_exists('data', $file_content_json) || !is_array($file_content_json['data'])) {
+            throw new RuntimeException("Weather file does not contain DATA section", self::ERROR_SOURCE_FILE_HAVE_NO_DATA);
+        }
+
+        return $file_content_json['data'];
+    }
+
+    /**
+     * Выбирает погоду для всех регионов или для указанного района и смежных с ним.
+     *
+     * @param array $current_weather
+     * @param int $district_id
+     * @return array
+     * @throws RuntimeException
+     */
+    private static function selectLocalWeather(array $current_weather, int $district_id): array
+    {
+        // Район - 0 (все) ?
+        if ($district_id === 0) {
+            shuffle($current_weather);
+            return $current_weather; // возвращаем перемешанный массив с погодой
+        }
+
+        // Район не равен нулю, нужно построить массив с погодой для указанного района и ближайших:
+
+        // Проверим, есть ли такой идентификатор района вообще в массиве кодов районов.
+        if (!array_key_exists($district_id, self::map_intid_to_owmid[ self::REGION_LO ])) {
+            throw new RuntimeException("Given district id ({$district_id}) does not exist in MAP_INTID_TO_OWMID set", self::ERROR_NO_SUCH_DISTRICT_ID);
+        }
+
+        $local_weather = [];
+
+        // первый элемент - погода текущего региона
+        $district_owmid = self::map_intid_to_owmid[ self::REGION_LO ][ $district_id ];
+
+        $local_weather[] = self::array_search_callback($current_weather, function ($item) use ($district_owmid) {
+            return ($item['id'] == $district_owmid);
+        });
+
+        // ближайшие регионы
+        foreach (self::lo_adjacency_lists[ $district_id ] ?? [] as $adjacency_district_id ) {
+            $adjacency_district_owmid = self::map_intid_to_owmid[ self::REGION_LO ][ $adjacency_district_id ];
+
+            $local_weather[] = self::array_search_callback($current_weather, function ($item) use ($adjacency_district_owmid) {
+                return ($item['id'] == $adjacency_district_owmid);
+            });
+        }
+
+        return $local_weather;
     }
 
     /**
