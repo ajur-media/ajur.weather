@@ -30,7 +30,7 @@ class Weather implements WeatherInterface, WeatherConstants
     /**
      * @var LoggerInterface|null
      */
-    private static LoggerInterface $logger;
+    private static ?LoggerInterface $logger = null;
 
     /**
      * @var string[]
@@ -55,17 +55,22 @@ class Weather implements WeatherInterface, WeatherConstants
             throw new RuntimeException("OpenWeatherMap Exception: empty API key not allowed");
         }
 
-        self::$logger
-            = $logger instanceof LoggerInterface
-            ? $logger
-            : new NullLogger();
+        self::$logger = $logger ?? new NullLogger();
 
         self::$API_KEY = $api_key;
         self::$owm = new OpenWeatherMap(self::$API_KEY);
-        self::$owm->setLogger(self::$logger);
+        self::$owm->setLogger(self::logger());
 
         self::$options['units'] = $units;
         self::$options['lang'] = $lang;
+    }
+
+    /**
+     * Возвращает логгер, инициализируя его NullLogger при необходимости.
+     */
+    private static function logger(): LoggerInterface
+    {
+        return self::$logger ??= new NullLogger();
     }
 
     /**
@@ -82,30 +87,30 @@ class Weather implements WeatherInterface, WeatherConstants
 
         try {
             if (is_null($source_file)) {
-                self::$logger->error("Weather file not defined");
+                self::logger()->error("Weather file not defined");
                 throw new RuntimeException("Weather file not defined", self::ERROR_SOURCE_FILE_NOT_DEFINED);
             }
 
             if (!is_readable($source_file)) {
-                self::$logger->error("Weather file `{$source_file}` not found");
+                self::logger()->error("Weather file `{$source_file}` not found");
                 throw new RuntimeException("Weather file `{$source_file}` not found", self::ERROR_SOURCE_FILE_NOT_READABLE);
             }
 
             $file_content = file_get_contents($source_file);
             if ($file_content === false) {
-                self::$logger->error("Error reading weather file `{$source_file}`");
+                self::logger()->error("Error reading weather file `{$source_file}`");
                 throw new RuntimeException("Error reading weather file `{$source_file}`", self::ERROR_SOURCE_FILE_READING_ERROR);
             }
 
             $file_content_json = json_decode($file_content, true);
 
             if (!is_array($file_content_json)) {
-                self::$logger->error("Weather data can't be parsed", [ $file_content_json ]);
+                self::logger()->error("Weather data can't be parsed", [ $file_content_json ]);
                 throw new RuntimeException("Weather data can't be parsed", self::ERROR_SOURCE_FILE_PARSING_ERROR);
             }
 
             if (!array_key_exists('data', $file_content_json)) {
-                self::$logger->error("Weather file does not contain DATA section");
+                self::logger()->error("Weather file does not contain DATA section");
                 throw new RuntimeException("Weather file does not contain DATA section", self::ERROR_SOURCE_FILE_HAVE_NO_DATA);
             }
 
@@ -122,7 +127,7 @@ class Weather implements WeatherInterface, WeatherConstants
             // Проверим, есть ли такой идентификатор района вообще в массиве кодов районов.
             // Если нет - кидаем исключение (записываем ошибку), но возвращаем массив со случайной погодой
             if (!array_key_exists($district_id, self::map_intid_to_owmid[ self::REGION_LO ])) {
-                self::$logger->error("Given district id ({$district_id}) does not exist in MAP_INTID_TO_OWMID set", [ self::map_intid_to_owmid ]);
+                self::logger()->error("Given district id ({$district_id}) does not exist in MAP_INTID_TO_OWMID set", [ self::map_intid_to_owmid ]);
                 throw new RuntimeException("Given district id ({$district_id}) does not exist in MAP_INTID_TO_OWMID set", self::ERROR_NO_SUCH_DISTRICT_ID);
             }
 
@@ -150,7 +155,7 @@ class Weather implements WeatherInterface, WeatherConstants
             return $local_weather;
 
         } catch (RuntimeException $e) {
-            self::$logger->error('[ERROR] Load Weather ',
+            self::logger()->error('[ERROR] Load Weather ',
                 [
                     array_search($e->getCode(), (new ReflectionClass(self::class))->getConstants(), true),
                     $e->getMessage()
@@ -248,7 +253,7 @@ class Weather implements WeatherInterface, WeatherConstants
         // make IDS list: keys of region list
         $regions_ids_list = (self::arrayDepth($regions_list) > 1) ? array_keys($regions_list) : $regions_list;
 
-        self::$logger->notice('[FETCH] weather for regions ids: ', $regions_list);
+        self::logger()->notice('[FETCH] weather for regions ids: ', $regions_list);
 
         // get weather for set of items
         $all_regions_weather = self::$owm->getWeatherGroup($regions_ids_list, self::$options['units'], self::$options['lang']);
@@ -263,7 +268,7 @@ class Weather implements WeatherInterface, WeatherConstants
         foreach ($all_regions_weather as $region_weather) {
             $region_id = $region_weather->city->id;
             $region_info = self::outer_regions[ $region_id ];
-            self::$logger->notice("[MAKE] weather data for region {$region_info['geoname_ru']}... ");
+            self::logger()->notice("[MAKE] weather data for region {$region_info['geoname_ru']}... ");
 
             $final_weather[ $region_id ] = self::makeWeatherInfo($region_id, $region_weather);
         }
@@ -283,7 +288,7 @@ class Weather implements WeatherInterface, WeatherConstants
     {
         $final_weather = [];
         if (self::arrayDepth($regions_list) == 1) {
-            self::$logger->error("Can't iterate flat regions list.");
+            self::logger()->error("Can't iterate flat regions list.");
             if ($print_debug) {
                 echo "Can't iterate flat regions list.";
             }
@@ -295,8 +300,8 @@ class Weather implements WeatherInterface, WeatherConstants
             if ($print_debug) {
                 echo "Retrieving data for region {$region_info['geoname_ru']} ... ";
             }
-            self::$logger->debug("Retrieving data for region {$region_info['geoname_ru']} ... ");
-            self::$logger->notice("[GET] data for region {$region_info['geoname_ru']} ... ");
+            self::logger()->debug("Retrieving data for region {$region_info['geoname_ru']} ... ");
+            self::logger()->notice("[GET] data for region {$region_info['geoname_ru']} ... ");
 
             $region_weather = self::$owm->getWeather( $region_info['owm_id'], self::$options['units'], self::$options['lang']);
             $id = $region_weather->city->id;

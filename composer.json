@@ -14,7 +14,7 @@
         "ext-json": "*",
         "ext-pdo": "*",
         "psr/log": "*",
-        "ajur-media/openweathermap-data-parser": "^1"
+        "ajur-media/openweathermap-data-parser": "^1.1"
     },
     "autoload": {
         "psr-4": {
