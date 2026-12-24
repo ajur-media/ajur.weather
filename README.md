@@ -1,110 +1,152 @@
 # AJUR Media Steamboat Weather toolkit
 
+Пакет для получения и подготовки данных о погоде OpenWeatherMap для регионов Санкт-Петербурга и Ленинградской области.
+
+Требования: PHP `^8.2`, `ext-json`, `psr/log`, `ajur-media/openweathermap-data-parser`.
+
 ## Методы
 
-#### Weather::init()
+### `Weather::init()`
 
+```php
+public static function init(
+    string $api_key = '',
+    string $units = 'metric',
+    string $lang = 'ru',
+    ?LoggerInterface $logger = null
+): void
 ```
-/**
- * @param null $api_key -- API-ключ для доступа к OpenWeather
- * @param array $options -- 2 опции: units:metric|imperial, lang:ru|en|..
- * @param null $logger -- null или Logger
- * @throws Exception
- */
-public static function init($api_key = null, $options = [], $logger = null)
+
+Инициализирует доступ к OpenWeatherMap и настройки запроса.
+
+- `$api_key` — обязательный непустой API-ключ OpenWeatherMap; при пустом ключе выбрасывается `RuntimeException`.
+- `$units` — система единиц (`metric` или `imperial`).
+- `$lang` — язык описаний погоды.
+- `$logger` — PSR-3 логгер; если `null`, используется `Psr\Log\NullLogger`.
+
+`init()` нужен только для методов, которые обращаются к сети (`fetchWeatherGroup()`, `fetchWeatherGroupDebug()`).
+Для `loadLocalWeather()` инициализация не требуется: логгер при необходимости автоматически создаётся как `NullLogger`.
+
+### `Weather::loadLocalWeather()`
+
+```php
+public static function loadLocalWeather(int $district_id = 0, $source_file = null): array
 ```
 
-Для загрузки погоды с серверов OpenWeatherMap требуется указать API-key. Для загрузки погоды из файла достаточно (но не необходимо) указать Logger.
+Загружает погоду из локального JSON-файла.
 
-#### Weather::loadLocalWeather()
+Структура файла:
 
-```
-/**
- * @param int $district_id
- * @param null $source_file
- * @return array
- */
-public static function loadLocalWeather($district_id = 0, $source_file = null)
-``` 
-
-Загружает данные о погоде для определенного региона (0 для всех) из JSON-файла. 
-Структура файла: 
-```
+```json
 {
     "update_ts": 1592480232,
     "update_time": "2020-06-18 14-37-12",
-    "data": {}
+    "data": {
+        "536203": {
+            "id": 536203,
+            "name": "Санкт-Петербург"
+        }
+    }
 }
 ```
-`data` - объект, в котором ключ - идентификатор региона в кодировке OpenWeatherMap, данные по ключу - информация о погоде в регионе.
 
+- `$district_id = 0` — возвращает погоду по всем регионам в перемешанном порядке.
+- `$district_id > 0` — возвращает погоду для указанного района и смежных с ним районов (внутренние ID районов Ленинградской области).
+- При ошибке чтения/парсинга файла, отсутствии секции `data` или неизвестном ID района пишет ошибку в логгер и возвращает `[]`.
+- Ключи исходного объекта `data` при выборке всех регионов не сохраняются (результат перемешивается через `shuffle()`); для идентификации используйте поле `id` каждого элемента.
 
-#### Weather::fetchWeatherGroup() 
+### `Weather::makeWeatherInfo()`
+
+```php
+public static function makeWeatherInfo($id, CurrentWeather $weather): array
 ```
-/**
- * Загружает из OpenWeather погоду для переданного массива регионов
- *
- * @param array $regions_list - либо список регионов (многомерный массив), либо список ключей регионов (array_keys)
- * @return array
- * @throws OpenWeatherMap\Exception
- */
-public static function fetchWeatherGroup(array $regions_list):array
+
+Формирует массив данных для экспорта по региону.
+
+Возвращаемые поля: `id`, `name`, `temperature`, `t`, `humidity`, `pressure_hpa`, `pressure_mm`, `wind_speed`, `wind_dir_raw`, `wind_dir`, `clouds_value`, `clouds_text`, `precipitation`, `weather_icon`, `weather_icon_url`, `s`.
+
+- Если регион `$id` отсутствует в `WeatherConstants::outer_regions`, поле `name` будет пустым.
+- Отсутствующие погодные данные заполняются значениями по умолчанию.
+- Направление ветра (`wind_dir`) берётся из ответа, а если API вернул только градусы — вычисляется как 16-румбовая аббревиатура (`N`, `NNE`, ..., `NNW`).
+- При штиле/отсутствии направления ветра `wind_dir` остаётся пустой строкой.
+- Если погодная иконка неизвестна или отсутствует, `s` получает значение `44d`.
+
+### `Weather::fetchWeatherGroup()`
+
+```php
+public static function fetchWeatherGroup(array $regions_list): array
 ```
-Аргументом `$regions_list` может служить как список регионов (многомерный массив типа `WeatherConstants::outer_regions`), так и список идентификаторов
-регионов в формате OpenWeatherMap (в общем случае `array_keys(WeatherConstants::outer_regions)`)
 
-#### Weather::fetchWeatherGroupDebug()
+Загружает погоду из OpenWeatherMap для переданного массива регионов. Требует предварительного вызова `Weather::init()`.
+
+Аргументом `$regions_list` может служить как многомерный список регионов (например, `WeatherConstants::outer_regions`), так и список OWM-идентификаторов (`array_keys(WeatherConstants::outer_regions)`).
+
+### `Weather::fetchWeatherGroupDebug()`
+
+```php
+public static function fetchWeatherGroupDebug(array $regions_list, bool $print_debug = true): array
 ```
-/**
- * @param array $regions_list
- * @return array
- * @throws OpenWeatherMap\Exception
- */
-public static function fetchWeatherGroupDebug(array $regions_list): array
-```
-Отладочный метод. Аргументом может служить только многомерный массив-список регионов. 
 
-## Константы (WeatherConstants)
+Отладочный метод: последовательно запрашивает погоду для каждого региона из многомерного списка регионов и при `$print_debug = true` выводит прогресс в stdout. Требует `Weather::init()`.
 
-Идентификаторы регионов представлены в двух пространствах значений. 
-- Внутренние коды для сайта 47news (<100)
-- Коды для OpenWeatherMap
+## Константы (`WeatherConstants`)
 
-Константы: 
-- `lo_adjacency_lists` - Список смежности регионов ЛенОбласти. Значения - внутренние идентификаторы регионов на сайте 47news
-- `map_intid_to_owmid` - таблица маппинга регионов ЛенОбласти на таблицу регионов OWMID
-- `REGION_SPB` - код региона "Санкт-Петербург" в пространстве кодов OWMID
-- `REGION_LO` - код региона "Ленинградкая Область" в пространстве кодов OWMID
-- `outer_regions` - список всех регионов СПб и Ленобласти в пространстве кодов OWMID
-- `icons_conversion` - таблица маппинга - код погоды в имя файла иконки 
+- `REGION_SPB` — внутренний код группы «Санкт-Петербург» (`812`).
+- `REGION_LO` — внутренний код группы «Ленинградская область» (`813`).
+- `lo_adjacency_lists` — список смежности районов Ленинградской области (внутренние ID 1–18).
+- `map_intid_to_owmid` — маппинг внутренних ID районов на OWM city ID.
+- `outer_regions` — справочник всех регионов СПб и Ленобласти по OWM city ID: `owm_id`, `geoname_en`, `geoname_ru`, `lon`, `lat`, `group_code`.
+- `icons_conversion` — таблица преобразования кодов иконок OpenWeatherMap в коды иконок проекта.
+- Коды ошибок `ERROR_SOURCE_FILE_NOT_DEFINED`, `ERROR_SOURCE_FILE_NOT_READABLE`, `ERROR_SOURCE_FILE_READING_ERROR`, `ERROR_SOURCE_FILE_PARSING_ERROR`, `ERROR_SOURCE_FILE_HAVE_NO_DATA`, `ERROR_NO_SUCH_DISTRICT_ID`.
 
-# Как использовать?
+## Как использовать
 
-Получаем погоду с сервера OWM:
-```
+### Получение погоды с сервера OpenWeatherMap
+
+```php
 require_once 'vendor/autoload.php';
 
 use AJUR\Toolkit\Weather;
+use AJUR\Toolkit\WeatherConstants;
 
 Weather::init('<api key>');
 
-$data = Weather::fetchWeatherGroup( array_keys( \AJUR\Toolkit\WeatherConstants::outer_regions ) );
+$data = Weather::fetchWeatherGroup(array_keys(WeatherConstants::outer_regions));
 
-$data = [
-    'update_ts'     =>  time(),
-    'update_time'   =>  (new \DateTime())->format('Y-m-d H-i-s'),
-    'data'          =>  $data
+$payload = [
+    'update_ts'   => time(),
+    'update_time' => (new DateTime())->format('Y-m-d H-i-s'),
+    'data'        => $data,
 ];
 
-file_put_contents('weather.json', json_encode($data, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE  ), LOCK_EX);
+file_put_contents(
+    'weather.json',
+    json_encode($payload, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE),
+    LOCK_EX
+);
 ```
 
-Загружаем погоду на сайте:
-```
+### Загрузка погоды из локального файла
+
+`Weather::init()` для этого не требуется:
+
+```php
 use AJUR\Toolkit\Weather;
 
-Weather::init(null, [], AppLogger::scope('log.weather'));
-$weather_source = getenv('STORAGE.WEATHER');
-$weather = Weather::loadLocalWeather($current_district_id, $weather_source);
-
+$weather = Weather::loadLocalWeather($current_district_id, getenv('STORAGE.WEATHER'));
 ```
+
+При необходимости логгер можно передать явно через `Weather::init()` с API-ключом:
+
+```php
+Weather::init($apiKey, 'metric', 'ru', $logger);
+```
+
+## Тесты
+
+```shell
+composer install
+composer test
+```
+
+Тесты написаны на PHPUnit 11 и не требуют сети или API-ключа. Покрыты константы регионов, загрузка и обработка ошибок `loadLocalWeather()`, формирование данных `makeWeatherInfo()`, направление ветра и интеграция с `fetchWeatherGroup()` через fake-fetcher. Проверено на PHP 8.2 и PHP 8.4.
