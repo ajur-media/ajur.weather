@@ -6,3 +6,5 @@
 .gitignore          export-ignore
 vendor              export-ignore
 weather.json        export-ignore
+makefile            export-ignore
+
