@@ -21,11 +21,20 @@
             "AJUR\\Toolkit\\": "sources"
         }
     },
+    "autoload-dev": {
+        "psr-4": {
+            "Tests\\": "tests"
+        }
+    },
     "support": {
         "source": "https://github.com/ajur-media/ajur.weather",
         "issues": "https://github.com/ajur-media/ajur.weather/issues"
     },
     "require-dev": {
-        "rector/rector": "^1.2"
+        "rector/rector": "^1.2",
+        "phpunit/phpunit": "^11"
+    },
+    "scripts": {
+        "test": "phpunit"
     }
 }

@@ -2,4 +2,6 @@
 vendor/
 composer.lock
 weather.json
+.phpunit.cache
+.phpunit.result.cache
 
